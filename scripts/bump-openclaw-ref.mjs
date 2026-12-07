@@ -23,32 +23,36 @@ async function gh(path) {
   return res.json();
 }
 
-function readCurrentTag(dockerfile) {
-  const m = dockerfile.match(/\nARG OPENCLAW_GIT_REF=([^\n]+)\n/);
+// Dockerfile installs the npm package: ARG OPENCLAW_VERSION=2026.11.2 (no leading "v").
+// Release tags look like v2026.12.4, so strip the "v" before comparing.
+const VERSION_RE = /\nARG OPENCLAW_VERSION=([^\n]+)\n/;
+
+function readCurrentVersion(dockerfile) {
+  const m = dockerfile.match(VERSION_RE);
   return m ? m[1].trim() : null;
 }
 
-function replaceTag(dockerfile, next) {
-  const re = /\nARG OPENCLAW_GIT_REF=([^\n]+)\n/;
-  if (!re.test(dockerfile)) throw new Error("Could not find OPENCLAW_GIT_REF line");
-  return dockerfile.replace(re, `\nARG OPENCLAW_GIT_REF=${next}\n`);
+function replaceVersion(dockerfile, next) {
+  if (!VERSION_RE.test(dockerfile)) throw new Error("Could not find OPENCLAW_VERSION line");
+  return dockerfile.replace(VERSION_RE, `\nARG OPENCLAW_VERSION=${next}\n`);
 }
 
 const latest = await gh(`/repos/${owner}/${repo}/releases/latest`);
 const latestTag = latest.tag_name;
 if (!latestTag) throw new Error("No tag_name in latest release response");
+const latestVersion = latestTag.replace(/^v/, "");
 
 const dockerPath = "Dockerfile";
 const docker = fs.readFileSync(dockerPath, "utf8");
-const currentTag = readCurrentTag(docker);
-if (!currentTag) throw new Error("Could not parse current OPENCLAW_GIT_REF");
+const currentVersion = readCurrentVersion(docker);
+if (!currentVersion) throw new Error("Could not parse current OPENCLAW_VERSION");
 
-console.log(`current=${currentTag} latest=${latestTag}`);
+console.log(`current=${currentVersion} latest=${latestVersion} (tag ${latestTag})`);
 
-if (currentTag === latestTag) {
+if (currentVersion === latestVersion) {
   console.log("No update needed.");
   process.exit(0);
 }
 
-fs.writeFileSync(dockerPath, replaceTag(docker, latestTag));
-console.log(`Updated ${dockerPath} to ${latestTag}`);
+fs.writeFileSync(dockerPath, replaceVersion(docker, latestVersion));
+console.log(`Updated ${dockerPath} to ${latestVersion}`);
