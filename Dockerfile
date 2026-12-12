@@ -11,7 +11,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true
 RUN corepack enable && corepack prepare pnpm@10.23.0 --activate
 
 # 소스 빌드 대신 npm에 올라온 빌드본을 받는다. 아래 NPM_CONFIG_PREFIX(/data)보다 먼저 설치해야 이미지에 들어간다.
-ARG OPENCLAW_VERSION=2026.11.2
+ARG OPENCLAW_VERSION=2026.12.9
 RUN npm install -g --prefix /opt/openclaw "openclaw@${OPENCLAW_VERSION}" && npm cache clean --force
 ENV OPENCLAW_ENTRY=/opt/openclaw/lib/node_modules/openclaw/openclaw.mjs
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /opt/openclaw/lib/node_modules/openclaw/openclaw.mjs "$@"' > /usr/local/bin/openclaw \
