@@ -190,3 +190,13 @@ docker run --rm -p 8080:8080 \
 - **11000+ deploys on Railway and counting** [Link to template on Railway](https://railway.com/deploy/clawdbot-railway-template)
 
 ![Railway template deploy count](assets/railway-deploys.jpg)
+
+## Elio HQ MCP endpoint (`/mcp`)
+
+이 서버의 `/mcp` 경로를 읽기 전용 MCP 서버(Streamable HTTP)로 열어 둘 수 있다. 회사 PC의 Claude Desktop 같은 외부 MCP 클라이언트가 붙어서 쓰는 용도다.
+
+- 켜는 법: Railway 변수 `ELIO_MCP_TOKEN`에 긴 임의 값을 넣는다. 이 값이 없으면 `/mcp`는 404를 돌려준다.
+- 인증: `Authorization: Bearer <token>` 헤더로 하거나, URL 하나만 받는 클라이언트라면 `/mcp/<token>` 경로로 한다.
+- 데이터: `ELIO_MCP_EXPORT_DIR`(기본 `/data/elio-mcp/exports`) 아래에 사람이 골라서 내보낸 파일만 읽는다. 비공개 저장소는 직접 읽지 않는다.
+- 도구 추가: `src/mcp/methods/<이름>.js`에 `{ namespace, tools: [{ name, description, run(args, ctx) }] }`를 만들고 `methods/index.js`에 등록한다. 도구 이름은 `<namespace>_<name>` 형식이 된다.
+- 현재 도구: `career_get_direction`, `career_get_plan`

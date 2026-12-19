@@ -8,6 +8,8 @@ import express from "express";
 import httpProxy from "http-proxy";
 import * as tar from "tar";
 
+import { createMcpHandler } from "./mcp/server.js";
+
 // Migrate deprecated CLAWDBOT_* env vars → OPENCLAW_* so existing Railway deployments
 // keep working. Users should update their Railway Variables to use the new names.
 for (const suffix of ["PUBLIC_PORT", "STATE_DIR", "WORKSPACE_DIR", "GATEWAY_TOKEN", "CONFIG_PATH"]) {
@@ -301,6 +303,9 @@ app.use(express.json({ limit: "1mb" }));
 
 // Minimal health endpoint for Railway.
 app.get("/setup/healthz", (_req, res) => res.json({ ok: true }));
+
+// Elio HQ MCP endpoint (own token auth; off unless ELIO_MCP_TOKEN is set). See src/mcp/.
+app.use("/mcp", createMcpHandler());
 
 async function probeGateway() {
   // Don't assume HTTP — the gateway primarily speaks WebSocket.
