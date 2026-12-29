@@ -257,18 +257,51 @@ async function ensureGatewayRunning() {
   return { ok: true };
 }
 
-async function restartGateway() {
-  if (gatewayProc) {
-    try {
-      gatewayProc.kill("SIGTERM");
-    } catch {
-      // ignore
-    }
-    // Give it a moment to exit and release the port.
-    await sleep(750);
+// Send SIGTERM and wait (bounded) until the child actually exits, so the gateway can
+// release its state lock instead of being cut off. Escalates to SIGKILL after timeoutMs.
+async function stopGatewayAndWait(timeoutMs = 15_000) {
+  const proc = gatewayProc;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
     gatewayProc = null;
+    return;
   }
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      console.warn(`[gateway] did not exit within ${timeoutMs}ms; sending SIGKILL`);
+      try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+      resolve();
+    }, timeoutMs);
+    proc.once("exit", () => { clearTimeout(timer); resolve(); });
+    try { proc.kill("SIGTERM"); } catch { clearTimeout(timer); resolve(); }
+  });
+  if (gatewayProc === proc) gatewayProc = null;
+}
+
+async function restartGateway() {
+  await stopGatewayAndWait();
   return ensureGatewayRunning();
+}
+
+// At boot a previous container (same /data volume) may still hold the gateway lock for up to
+// ~90s after its last heartbeat. Retry instead of giving up after one 20s attempt.
+const BOOT_RETRY_WINDOW_MS = Number(process.env.GATEWAY_BOOT_RETRY_MS) || 180_000;
+const BOOT_RETRY_DELAY_MS = 15_000;
+async function startGatewayAtBoot() {
+  const deadline = Date.now() + BOOT_RETRY_WINDOW_MS;
+  let lastErr = null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await ensureGatewayRunning();
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
+    // Still alive but slow (e.g. full DB integrity check after an unclean stop): keep waiting.
+    if (gatewayProc && (await waitForGatewayReady({ timeoutMs: 30_000 }))) return;
+    if (Date.now() + BOOT_RETRY_DELAY_MS > deadline) throw lastErr;
+    console.warn(`[wrapper] gateway start attempt ${attempt} failed (${String(lastErr)}); retrying in ${BOOT_RETRY_DELAY_MS / 1000}s`);
+    await sleep(BOOT_RETRY_DELAY_MS);
+  }
 }
 
 function requireSetupAuth(req, res, next) {
@@ -1451,7 +1484,7 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
   if (isConfigured()) {
     console.log("[wrapper] config detected; starting gateway...");
     try {
-      await ensureGatewayRunning();
+      await startGatewayAtBoot();
       console.log("[wrapper] gateway ready");
     } catch (err) {
       console.error(`[wrapper] gateway failed to start at boot: ${String(err)}`);
@@ -1478,20 +1511,15 @@ server.on("upgrade", async (req, socket, head) => {
   proxy.ws(req, socket, head, { target: GATEWAY_TARGET });
 });
 
-process.on("SIGTERM", () => {
-  // Best-effort shutdown
-  try {
-    if (gatewayProc) gatewayProc.kill("SIGTERM");
-  } catch {
-    // ignore
-  }
-
-  // Stop accepting new connections; allow in-flight requests to complete briefly.
-  try {
-    server.close(() => process.exit(0));
-  } catch {
-    process.exit(0);
-  }
-
-  setTimeout(() => process.exit(0), 5_000).unref?.();
+let shuttingDown = false;
+process.on("SIGTERM", async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // Stop accepting new connections.
+  try { server.close(); } catch { /* ignore */ }
+  // Wait for the gateway to exit cleanly so its state lock is released for the next container.
+  // Set RAILWAY_DEPLOYMENT_DRAINING_SECONDS above this so Railway does not SIGKILL us first.
+  const graceMs = Number(process.env.GATEWAY_SHUTDOWN_GRACE_MS) || 20_000;
+  try { await stopGatewayAndWait(graceMs); } catch { /* ignore */ }
+  process.exit(0);
 });
